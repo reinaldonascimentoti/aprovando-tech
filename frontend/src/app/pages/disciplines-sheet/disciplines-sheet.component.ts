@@ -8,6 +8,8 @@ import { SupabaseService } from '../../services/supabase.service';
 import { ThemeService } from '../../services/theme.service';
 import { getBancaInfo, BancaInfo } from '../../utils/banca.utils';
 import { ParetoAnalysisModalComponent } from '../../components/pareto-analysis-modal/pareto-analysis-modal.component';
+import { DisciplinesPdfModalComponent } from '../../components/disciplines-pdf-modal/disciplines-pdf-modal.component';
+import { DisciplinesPdfMetadata } from '../../services/disciplines-pdf.service';
 
 export interface CheckedItemState {
   [key: string]: boolean;
@@ -16,7 +18,7 @@ export interface CheckedItemState {
 @Component({
   selector: 'app-disciplines-sheet',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterModule, ParetoAnalysisModalComponent],
+  imports: [CommonModule, FormsModule, RouterModule, ParetoAnalysisModalComponent, DisciplinesPdfModalComponent],
   template: `
     <div class="min-h-screen w-full bg-[var(--background)] text-[var(--on-surface)] transition-colors duration-300">
       <div class="max-w-7xl mx-auto p-4 md:p-8">
@@ -45,6 +47,16 @@ export interface CheckedItemState {
       <div class="neo-raised rounded-3xl p-6 md:p-8 mb-8 space-y-4">
         <!-- Top Row: Action Buttons (Right) -->
         <div class="flex items-center justify-end gap-2.5 pb-3 border-b border-[var(--outline-variant)]/30 flex-wrap">
+          <!-- Botão Gerar PDF da Tabela Tática -->
+          <button
+             *ngIf="allDisciplines.length > 0"
+             (click)="openPdfModal()"
+             class="btn-neo px-4 py-2 rounded-xl text-xs font-extrabold flex items-center gap-2 text-[var(--on-surface)] hover:text-[var(--primary)] hover:border-[var(--primary)] transition-all cursor-pointer shadow-xs"
+             title="Gerar PDF estruturado (Horizontal ou Vertical) da Tabela Tática">
+            <span class="material-symbols-outlined !text-[16px] text-rose-500">picture_as_pdf</span>
+            <span class="whitespace-nowrap">Exportar PDF</span>
+          </button>
+
           <!-- Botão Cronograma (leva para /sprints se feito ou abre gerador se não) -->
           <button
              (click)="handleCronogramaClick()"
@@ -246,6 +258,15 @@ export interface CheckedItemState {
             </button>
           </div>
         </div>
+
+        <button
+          *ngIf="allDisciplines.length > 0"
+          (click)="openPdfModal()"
+          class="btn-neo px-3.5 py-2 rounded-xl text-xs font-extrabold flex items-center gap-2 text-[var(--on-surface)] hover:text-[var(--primary)] hover:border-[var(--primary)] transition-all cursor-pointer shadow-xs"
+          title="Configurar e gerar PDF (Horizontal ou Vertical) da Tabela Tática">
+          <span class="material-symbols-outlined !text-[16px] text-rose-500">picture_as_pdf</span>
+          <span>Gerar PDF (Tabela Tática)</span>
+        </button>
       </div>
 
       <!-- VIEW MODE 1: TABELA ESTRUTURADA DE CONTEÚDOS (3 CAMADAS) -->
@@ -866,6 +887,19 @@ export interface CheckedItemState {
         (existingSelected)="showParetoModal = false"
         (analysisCompleted)="onParetoCompleted($event)">
       </app-pareto-analysis-modal>
+
+      <!-- Modal Gerador de PDF Horizontal da Tabela Tática -->
+      <app-disciplines-pdf-modal
+        [isOpen]="showPdfModal"
+        [allDisciplines]="allDisciplines"
+        [screenFilteredDisciplines]="filteredDisciplines"
+        [checkedItems]="checkedItems"
+        [metadata]="pdfMetadata"
+        [currentCategoryFilter]="categoryFilter"
+        [currentStatusFilter]="statusFilter"
+        [currentSearchQuery]="searchQuery"
+        (closed)="showPdfModal = false">
+      </app-disciplines-pdf-modal>
     </div>
   `
 })
@@ -878,6 +912,7 @@ export class DisciplinesSheetComponent implements OnInit {
   currentUser: any = null;
 
   showParetoModal: boolean = false;
+  showPdfModal: boolean = false;
   showScheduleModal: boolean = false;
   isSavingSchedule: boolean = false;
   scheduleHorasPorDia: number | null = 3;
@@ -1122,6 +1157,22 @@ export class DisciplinesSheetComponent implements OnInit {
 
   openParetoModal() {
     this.showParetoModal = true;
+  }
+
+  openPdfModal(): void {
+    this.showPdfModal = true;
+  }
+
+  get pdfMetadata(): DisciplinesPdfMetadata {
+    return {
+      concursoName: this.concursoName,
+      cargoName: this.cargoName || undefined,
+      bancaName: this.bancaName || undefined,
+      dataProva: this.dataProva,
+      coveragePercentage: this.paretoData?.coverage_percentage || 80,
+      highPrioritySubjects: this.paretoData?.high_priority_subjects || this.specificDisciplines.length,
+      totalHotTopics: this.paretoData?.total_hot_topics || 0
+    };
   }
 
   getUserContextForPareto() {
