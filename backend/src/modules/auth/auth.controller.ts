@@ -14,4 +14,9 @@ export class AuthController {
   async signup(@Body() body: { email: string; password: string; full_name?: string; role?: string }) {
     return this.authService.signup(body.email, body.password || '', body.full_name || '', body.role || 'user');
   }
+
+  @Post('firebase')
+  async loginWithFirebase(@Body() body: { idToken: string }) {
+    return this.authService.loginWithFirebase(body?.idToken || '');
+  }
 }

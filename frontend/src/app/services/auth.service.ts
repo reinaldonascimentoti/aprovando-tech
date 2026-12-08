@@ -1,5 +1,5 @@
 import { Injectable } from '@angular/core';
-import { BehaviorSubject } from 'rxjs';
+import { BehaviorSubject, firstValueFrom } from 'rxjs';
 import { SupabaseService } from './supabase.service';
 import { ApiService } from './api.service';
 import { FirebaseService } from './firebase.service';
@@ -89,19 +89,29 @@ export class AuthService {
   async loginWithGoogle(): Promise<UserProfile> {
     try {
       const fbUser = await this.firebaseService.loginWithGoogle();
+      const idToken = await fbUser.getIdToken();
+
+      // Sincroniza usuário autenticado no Firebase com uma sessão real do Supabase
+      const res = await firstValueFrom(this.apiService.loginWithFirebase(idToken));
+      await this.supabaseService.verifyTokenHash(res.token_hash, res.verification_type);
 
       const profile: UserProfile = {
-        id: fbUser.uid,
-        email: fbUser.email ?? '',
-        full_name: fbUser.displayName || fbUser.email?.split('@')[0] || 'Usuário Google',
-        role: 'user',
-        photoURL: fbUser.photoURL || undefined,
+        id: res.user.id,
+        email: res.user.email || fbUser.email || '',
+        full_name: res.user.full_name || fbUser.displayName || fbUser.email?.split('@')[0] || 'Usuário Google',
+        role: res.user.role || 'user',
+        photoURL: fbUser.photoURL || res.user.photoURL || undefined,
       };
 
       this.setUser(profile);
       return profile;
     } catch (error: any) {
-      throw new Error(error.message || 'Erro ao fazer login com Google.');
+      const message = error?.error?.message || error?.message || 'Erro ao fazer login com Google.';
+      const wrappedError: any = new Error(message);
+      if (error?.code) {
+        wrappedError.code = error.code;
+      }
+      throw wrappedError;
     }
   }
 

@@ -77,6 +77,22 @@ export class SupabaseService implements OnDestroy {
     this.sessionSubject.next(null);
   }
 
+  /** Estabelece uma sessão real no Supabase a partir de um token_hash gerado no backend */
+  async verifyTokenHash(tokenHash: string, verificationType = 'magiclink') {
+    const type = (verificationType === 'magiclink' || verificationType === 'email')
+      ? verificationType
+      : 'magiclink';
+    const { data, error } = await this.supabase.auth.verifyOtp({
+      token_hash: tokenHash,
+      type: type as any,
+    });
+    if (error) throw error;
+    if (data.session) {
+      this.sessionSubject.next(data.session);
+    }
+    return data;
+  }
+
   async refreshSession() {
     const { data, error } = await this.supabase.auth.refreshSession();
     if (!error && data.session) {

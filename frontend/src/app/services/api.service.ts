@@ -57,6 +57,22 @@ export class ApiService {
     });
   }
 
+  loginWithFirebase(idToken: string): Observable<{
+    token_hash: string;
+    verification_type?: string;
+    user: {
+      id: string;
+      email: string;
+      full_name: string;
+      role: 'admin' | 'user';
+      photoURL?: string;
+    };
+  }> {
+    return this.http.post<any>(`${this.baseUrl}/auth/firebase`, { idToken }, {
+      headers: this.getHeaders()
+    });
+  }
+
   // ----------------------------------------------------------------
   // PDF PROCESSING
   // ----------------------------------------------------------------

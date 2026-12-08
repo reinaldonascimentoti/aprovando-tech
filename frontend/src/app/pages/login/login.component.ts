@@ -321,8 +321,8 @@ export class LoginComponent {
       const user = await this.authService.loginWithGoogle();
       this.redirectUser(user.role);
     } catch (err: any) {
-      if (err?.code === 'auth/popup-closed-by-user') {
-        // Usuário fechou o pop-up, sem mensagem de erro intrusiva
+      if (err?.code === 'auth/popup-closed-by-user' || err?.code === 'auth/cancelled-popup-request') {
+        // Usuário fechou ou cancelou o pop-up, sem mensagem de erro intrusiva
         return;
       }
       this.errorMessage = err.message || 'Erro ao autenticar com o Google. Tente novamente.';
