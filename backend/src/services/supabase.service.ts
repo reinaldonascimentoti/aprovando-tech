@@ -701,29 +701,45 @@ export class SupabaseService {
   // USER TOPIC PROGRESS
   // ----------------------------------------------------------------
 
-  async toggleTopicCompletion(editalId: string, topicId: string, userId: string) {
+  async toggleTopicCompletion(
+    editalId: string,
+    topicId: string,
+    userId: string,
+    completed?: boolean,
+  ) {
     if (!this.adminClient) return null;
 
-    // Busca estado atual do tópico
-    const { data: existing } = await this.adminClient
-      .from('user_topic_progress')
-      .select('id, completed')
-      .eq('user_id', userId)
-      .eq('edital_id', editalId)
-      .eq('topic_id', topicId)
-      .single();
-
-    const newCompleted = existing ? !existing.completed : true;
-
-    if (existing) {
-      await this.adminClient
-        .from('user_topic_progress')
-        .update({ completed: newCompleted })
-        .eq('id', existing.id);
+    let newCompleted: boolean;
+    if (typeof completed === 'boolean') {
+      newCompleted = completed;
     } else {
-      await this.adminClient
+      const { data: existing } = await this.adminClient
         .from('user_topic_progress')
-        .insert({ user_id: userId, edital_id: editalId, topic_id: topicId, completed: newCompleted });
+        .select('id, completed')
+        .eq('user_id', userId)
+        .eq('edital_id', editalId)
+        .eq('topic_id', topicId)
+        .maybeSingle();
+
+      newCompleted = existing ? !existing.completed : true;
+    }
+
+    const { error } = await this.adminClient
+      .from('user_topic_progress')
+      .upsert(
+        {
+          user_id: userId,
+          edital_id: editalId,
+          topic_id: topicId,
+          completed: newCompleted,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'user_id,edital_id,topic_id' },
+      );
+
+    if (error) {
+      this.logger.error(`toggleTopicCompletion error: ${error.message}`);
+      return null;
     }
 
     // Retorna o edital com progresso calculado dinamicamente
@@ -732,25 +748,31 @@ export class SupabaseService {
 
   async getEditalWithProgress(editalId: string, userId: string) {
     const edital = await this.getEditalById(editalId);
-    if (!edital || !edital.pareto_data) return edital;
+    if (!edital) return null;
 
     // Busca todos os tópicos concluídos pelo usuário para este edital
-    const { data: progress } = await this.adminClient!
+    const { data: progress, error } = await this.adminClient!
       .from('user_topic_progress')
       .select('topic_id, completed')
       .eq('user_id', userId)
       .eq('edital_id', editalId);
 
-    const completedMap = new Map<string, boolean>(
-      (progress ?? []).map((p: any) => [p.topic_id, p.completed]),
-    );
+    if (error) {
+      this.logger.warn(`getEditalWithProgress error: ${error.message}`);
+    }
+
+    const userProgress: Record<string, boolean> = {};
+    for (const p of progress ?? []) {
+      userProgress[p.topic_id] = !!p.completed;
+    }
 
     // Aplica progresso aos sprints do pareto_data
     const paretoData = edital.pareto_data;
-    if (paretoData.sprints) {
+    if (paretoData?.sprints) {
       for (const sprint of paretoData.sprints) {
+        if (!Array.isArray(sprint.topics)) continue;
         for (const topic of sprint.topics) {
-          topic.completed = completedMap.get(topic.id) ?? false;
+          topic.completed = userProgress[topic.id] ?? false;
         }
         const total = sprint.topics.length;
         const done = sprint.topics.filter((t: any) => t.completed).length;
@@ -758,7 +780,7 @@ export class SupabaseService {
       }
     }
 
-    return { ...edital, pareto_data: paretoData };
+    return { ...edital, pareto_data: paretoData, user_progress: userProgress };
   }
 
   // ----------------------------------------------------------------

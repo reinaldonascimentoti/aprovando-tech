@@ -48,6 +48,23 @@ export class SupabaseService implements OnDestroy {
     return this.sessionSubject.value?.user ?? null;
   }
 
+  /** Garante que a sessão inicial do Supabase foi restaurada antes de consultas */
+  private async getAuthenticatedUser(): Promise<User | null> {
+    if (this.currentUser) {
+      return this.currentUser;
+    }
+    try {
+      const { data } = await this.supabase.auth.getSession();
+      if (data.session) {
+        this.sessionSubject.next(data.session);
+        return data.session.user;
+      }
+    } catch (e) {
+      console.error('Erro ao obter sessão do Supabase:', e);
+    }
+    return null;
+  }
+
   /** Token JWT atual para enviar no header Authorization */
   get accessToken(): string | null {
     return this.sessionSubject.value?.access_token ?? null;
@@ -106,7 +123,7 @@ export class SupabaseService implements OnDestroy {
 
   /** Carrega todo o progresso do checklist de um edital para o usuário atual */
   async getUserEditalChecklist(editalId: string): Promise<Record<string, boolean>> {
-    const user = this.currentUser;
+    const user = await this.getAuthenticatedUser();
     if (!user || !editalId) return {};
     try {
       const { data, error } = await this.supabase
@@ -132,11 +149,11 @@ export class SupabaseService implements OnDestroy {
   }
 
   /** Salva/Atualiza o estado de um tópico/subtópico do checklist */
-  async saveUserTopicProgress(editalId: string, topicId: string, completed: boolean): Promise<void> {
-    const user = this.currentUser;
-    if (!user || !editalId || !topicId) return;
+  async saveUserTopicProgress(editalId: string, topicId: string, completed: boolean): Promise<boolean> {
+    const user = await this.getAuthenticatedUser();
+    if (!user || !editalId || !topicId) return false;
     try {
-      await this.supabase
+      const { error } = await this.supabase
         .from('user_topic_progress')
         .upsert(
           {
@@ -148,15 +165,21 @@ export class SupabaseService implements OnDestroy {
           },
           { onConflict: 'user_id,edital_id,topic_id' }
         );
+      if (error) {
+        console.error('Erro ao salvar progresso do checklist no Supabase:', error);
+        return false;
+      }
+      return true;
     } catch (e) {
       console.error('Erro ao salvar progresso do checklist no Supabase:', e);
+      return false;
     }
   }
 
   /** Salva múltiplos tópicos/subtópicos de uma só vez no Supabase */
-  async saveUserTopicProgressBatch(editalId: string, items: { topicId: string; completed: boolean }[]): Promise<void> {
-    const user = this.currentUser;
-    if (!user || !editalId || items.length === 0) return;
+  async saveUserTopicProgressBatch(editalId: string, items: { topicId: string; completed: boolean }[]): Promise<boolean> {
+    const user = await this.getAuthenticatedUser();
+    if (!user || !editalId || items.length === 0) return false;
     try {
       const records = items.map(item => ({
         user_id: user.id,
@@ -166,17 +189,23 @@ export class SupabaseService implements OnDestroy {
         updated_at: new Date().toISOString()
       }));
 
-      await this.supabase
+      const { error } = await this.supabase
         .from('user_topic_progress')
         .upsert(records, { onConflict: 'user_id,edital_id,topic_id' });
+      if (error) {
+        console.error('Erro ao salvar lote de progresso no Supabase:', error);
+        return false;
+      }
+      return true;
     } catch (e) {
       console.error('Erro ao salvar lote de progresso no Supabase:', e);
+      return false;
     }
   }
 
   /** Reseta todo o progresso de checklist de um edital no Supabase */
   async resetUserEditalProgress(editalId: string): Promise<void> {
-    const user = this.currentUser;
+    const user = await this.getAuthenticatedUser();
     if (!user || !editalId) return;
     try {
       await this.supabase
@@ -391,7 +420,7 @@ export class SupabaseService implements OnDestroy {
     notas?: string | null;
     startedAt?: string;
   }): Promise<void> {
-    const user = this.currentUser;
+    const user = await this.getAuthenticatedUser();
     if (!user) return;
     try {
       const { error } = await this.supabase.from('study_sessions').insert({
@@ -423,7 +452,7 @@ export class SupabaseService implements OnDestroy {
     notas: string | null;
     started_at: string;
   }[]> {
-    const user = this.currentUser;
+    const user = await this.getAuthenticatedUser();
     if (!user) return [];
     try {
       let query = this.supabase
@@ -447,7 +476,7 @@ export class SupabaseService implements OnDestroy {
 
   /** Horas de estudo por dia nos últimos 7 dias via RPC */
   async getWeeklyStudyHours(): Promise<{ day_date: string; total_min: number }[]> {
-    const user = this.currentUser;
+    const user = await this.getAuthenticatedUser();
     if (!user) return [];
     try {
       const { data, error } = await this.supabase.rpc('get_weekly_study_hours');
@@ -461,7 +490,7 @@ export class SupabaseService implements OnDestroy {
 
   /** Horas de estudo agrupadas por edital via RPC */
   async getStudyHoursByEdital(): Promise<{ edital_id: string; total_min: number }[]> {
-    const user = this.currentUser;
+    const user = await this.getAuthenticatedUser();
     if (!user) return [];
     try {
       const { data, error } = await this.supabase.rpc('get_study_hours_by_edital');
@@ -475,7 +504,7 @@ export class SupabaseService implements OnDestroy {
 
   /** Deleta uma sessão de estudo pelo id */
   async deleteStudySession(sessionId: string): Promise<void> {
-    const user = this.currentUser;
+    const user = await this.getAuthenticatedUser();
     if (!user) return;
     try {
       const { error } = await this.supabase

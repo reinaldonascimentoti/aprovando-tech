@@ -1,10 +1,12 @@
-import { Component, OnInit, Input, inject } from '@angular/core';
+import { Component, OnInit, OnDestroy, Input, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterModule, ActivatedRoute, Router } from '@angular/router';
+import { Subscription } from 'rxjs';
 import { ApiService } from '../../services/api.service';
 import { AuthService, UserProfile } from '../../services/auth.service';
 import { ThemeService } from '../../services/theme.service';
 import { SupabaseService } from '../../services/supabase.service';
+import { PomodoroStateService } from '../../services/pomodoro-state.service';
 import { getBancaLogo, getBancaInfo, BancaInfo } from '../../utils/banca.utils';
 
 @Component({
@@ -219,7 +221,7 @@ import { getBancaLogo, getBancaInfo, BancaInfo } from '../../utils/banca.utils';
                 </div>
               </div>
 
-              <div class="flex items-center gap-3 shrink-0">
+              <div class="flex items-center gap-2 sm:gap-3 shrink-0 flex-wrap justify-end">
                 <!-- Carga horária -->
                 <span class="neo-pressed px-2.5 py-1 rounded-lg text-[11px] font-extrabold text-[var(--on-surface)]">
                   {{ bloco.carga_horaria }}
@@ -234,6 +236,16 @@ import { getBancaLogo, getBancaInfo, BancaInfo } from '../../utils/banca.utils';
                       }">
                   {{ bloco.tipo_atividade === 'teoria' ? '📖 Teoria' : (bloco.tipo_atividade === 'exercicios' ? '✍️ Exercícios' : '🔄 Revisão') }}
                 </span>
+
+                <!-- Botão Pomodoro para este tópico -->
+                <button
+                  type="button"
+                  (click)="openPomodoroForBloco(bloco, $event)"
+                  class="btn-neo px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold flex items-center gap-1 text-[var(--primary)] hover:scale-105 transition-all cursor-pointer shrink-0"
+                  [title]="'Iniciar Pomodoro para: ' + bloco.subtopico">
+                  <span class="text-xs leading-none">🍅</span>
+                  <span class="hidden sm:inline">Pomodoro</span>
+                </button>
               </div>
             </div>
           </div>
@@ -310,6 +322,14 @@ import { getBancaLogo, getBancaInfo, BancaInfo } from '../../utils/banca.utils';
                   class="text-[11px] font-bold px-3 py-1 rounded-full whitespace-nowrap">
                   {{ topic.completed ? 'Concluído' : 'Pendente' }}
                 </span>
+                <button
+                  type="button"
+                  (click)="openPomodoroForTopic(topic, $event)"
+                  class="btn-neo px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold flex items-center gap-1 text-[var(--primary)] hover:scale-105 transition-all cursor-pointer shrink-0"
+                  [title]="'Iniciar Pomodoro para: ' + topic.name">
+                  <span class="text-xs leading-none">🍅</span>
+                  <span class="hidden sm:inline">Pomodoro</span>
+                </button>
               </div>
 
             </div>
@@ -321,9 +341,11 @@ import { getBancaLogo, getBancaInfo, BancaInfo } from '../../utils/banca.utils';
     </div>
   `
 })
-export class SprintScheduleComponent implements OnInit {
+export class SprintScheduleComponent implements OnInit, OnDestroy {
   public themeService = inject(ThemeService);
   private supabaseService = inject(SupabaseService);
+  private pomodoroService = inject(PomodoroStateService);
+  private subs: Subscription[] = [];
   @Input() editalId = 'ed-1';
   edital: any = null;
   paretoData: any = null;
@@ -331,6 +353,8 @@ export class SprintScheduleComponent implements OnInit {
   semanas: any[] = [];
   user: UserProfile | null = null;
   completedBlocos = new Set<string>();
+  private progressMap: Record<string, boolean> = {};
+  private dirtyKeys = new Set<string>();
 
   // Study hours
   studyMinTotal = 0;
@@ -351,8 +375,24 @@ export class SprintScheduleComponent implements OnInit {
     if (idFromRoute) {
       this.editalId = idFromRoute;
     }
+
+    this.subs.push(
+      this.authService.currentUser$.subscribe(user => {
+        if (user) {
+          this.user = user;
+        }
+      })
+    );
+
+    this.loadLocalProgress();
     this.loadEditalSprints();
+    this.loadRemoteProgress();
     this.loadStudyHours();
+  }
+
+  ngOnDestroy() {
+    this.subs.forEach(s => s.unsubscribe());
+    this.subs = [];
   }
 
   async loadStudyHours() {
@@ -399,11 +439,124 @@ export class SprintScheduleComponent implements OnInit {
   }
 
   openPomodoro() {
+    this.pomodoroService.setSelectedEditalId(this.editalId);
     this.router.navigate(['/pomodoro', this.editalId]);
   }
 
+  openPomodoroForBloco(bloco: any, event: Event) {
+    event.stopPropagation();
+    const disciplina = bloco?.disciplina || '';
+    const topico = bloco?.subtopico || '';
+    this.pomodoroService.setSessionContext({
+      editalId: this.editalId,
+      disciplina,
+      topico,
+    });
+    this.router.navigate(['/pomodoro', this.editalId], {
+      queryParams: { disciplina, topico }
+    });
+  }
+
+  openPomodoroForTopic(topic: any, event: Event) {
+    event.stopPropagation();
+    const disciplina = topic?.subject || '';
+    const topico = topic?.name || '';
+    this.pomodoroService.setSessionContext({
+      editalId: this.editalId,
+      disciplina,
+      topico,
+    });
+    this.router.navigate(['/pomodoro', this.editalId], {
+      queryParams: { disciplina, topico }
+    });
+  }
+
+  private getLocalStorageKey(): string {
+    const uid = this.user?.id || this.supabaseService.currentUser?.id || 'anon';
+    return `cronograma_progress_${uid}_${this.editalId || 'default'}`;
+  }
+
+  private getBlocoProgressKey(semanaIndex: number, blocoIndex: number): string {
+    return `cronograma::${semanaIndex}-${blocoIndex}`;
+  }
+
+  private loadLocalProgress() {
+    try {
+      const stored = localStorage.getItem(this.getLocalStorageKey());
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (parsed && typeof parsed === 'object') {
+          this.progressMap = { ...parsed };
+          this.applyProgressMap();
+        }
+      }
+    } catch (e) {
+      console.error('Erro ao carregar progresso local do cronograma:', e);
+    }
+  }
+
+  private saveLocalProgress() {
+    try {
+      localStorage.setItem(this.getLocalStorageKey(), JSON.stringify(this.progressMap));
+    } catch (e) {
+      console.error('Erro ao salvar progresso local do cronograma:', e);
+    }
+  }
+
+  private mergeRemoteProgress(remoteMap: Record<string, boolean>) {
+    let changed = false;
+    for (const [key, val] of Object.entries(remoteMap)) {
+      if (this.dirtyKeys.has(key)) continue;
+      if (this.progressMap[key] !== !!val) {
+        this.progressMap[key] = !!val;
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.applyProgressMap();
+      this.saveLocalProgress();
+    }
+  }
+
+  private async loadRemoteProgress() {
+    if (!this.editalId) return;
+    try {
+      const remoteMap = await this.supabaseService.getUserEditalChecklist(this.editalId);
+      if (remoteMap && Object.keys(remoteMap).length > 0) {
+        this.mergeRemoteProgress(remoteMap);
+      }
+    } catch (e) {
+      console.error('Erro ao sincronizar progresso do cronograma no Supabase:', e);
+    }
+  }
+
+  private applyProgressMap() {
+    const nextCompleted = new Set<string>();
+    for (const [key, completed] of Object.entries(this.progressMap)) {
+      if (completed && key.startsWith('cronograma::')) {
+        nextCompleted.add(key.slice('cronograma::'.length));
+      }
+    }
+    this.completedBlocos = nextCompleted;
+
+    if (this.sprints?.length) {
+      for (const sprint of this.sprints) {
+        if (!Array.isArray(sprint.topics)) continue;
+        for (const topic of sprint.topics) {
+          if (topic.id && this.progressMap[topic.id] !== undefined) {
+            topic.completed = !!this.progressMap[topic.id];
+          }
+        }
+        const total = sprint.topics.length;
+        const done = sprint.topics.filter((t: any) => t.completed).length;
+        sprint.progress = total > 0 ? Math.round((done / total) * 100) : 0;
+      }
+    }
+  }
+
   loadEditalSprints() {
-    this.apiService.getEditalDetails(this.editalId).subscribe(res => {
+    const userId = this.user?.id || this.supabaseService.currentUser?.id;
+    this.apiService.getEditalDetails(this.editalId, userId).subscribe(res => {
       const ed = res?.data || res;
       this.edital = ed;
       let pd = ed?.pareto_data || ed;
@@ -413,6 +566,11 @@ export class SprintScheduleComponent implements OnInit {
       this.paretoData = pd;
       this.semanas = pd?.cronograma_estudos?.semanas || [];
       this.sprints = pd?.sprints || [];
+
+      if (ed?.user_progress && typeof ed.user_progress === 'object') {
+        this.mergeRemoteProgress(ed.user_progress);
+      }
+      this.applyProgressMap();
     });
   }
 
@@ -467,12 +625,34 @@ export class SprintScheduleComponent implements OnInit {
     return Math.round((count / total) * 100);
   }
 
-  toggleBloco(semanaIndex: number, blocoIndex: number) {
+  async toggleBloco(semanaIndex: number, blocoIndex: number) {
     const key = `${semanaIndex}-${blocoIndex}`;
-    if (this.completedBlocos.has(key)) {
-      this.completedBlocos.delete(key);
-    } else {
+    const progressKey = this.getBlocoProgressKey(semanaIndex, blocoIndex);
+    const isNowCompleted = !this.completedBlocos.has(key);
+
+    if (isNowCompleted) {
       this.completedBlocos.add(key);
+    } else {
+      this.completedBlocos.delete(key);
+    }
+
+    this.dirtyKeys.add(progressKey);
+    this.progressMap[progressKey] = isNowCompleted;
+    this.saveLocalProgress();
+
+    const saved = await this.supabaseService.saveUserTopicProgress(
+      this.editalId,
+      progressKey,
+      isNowCompleted
+    );
+
+    if (!saved) {
+      const userId = this.user?.id || this.supabaseService.currentUser?.id;
+      if (userId) {
+        this.apiService.toggleTopic(this.editalId, progressKey, userId, isNowCompleted).subscribe({
+          error: (err) => console.error('Erro ao salvar bloco no backend:', err)
+        });
+      }
     }
   }
 
@@ -480,14 +660,34 @@ export class SprintScheduleComponent implements OnInit {
     return this.completedBlocos.has(`${semanaIndex}-${blocoIndex}`);
   }
 
-  toggleTopic(topic: any) {
-    this.apiService.toggleTopic(this.editalId, topic.id, this.user?.id || 'usr-2').subscribe({
-      next: (res) => {
-        this.edital = res.data;
-        this.sprints = res.data?.pareto_data?.sprints || [];
-        this.semanas = res.data?.pareto_data?.cronograma_estudos?.semanas || [];
-      }
-    });
+  async toggleTopic(topic: any) {
+    if (!topic?.id) return;
+    const isNowCompleted = !topic.completed;
+    topic.completed = isNowCompleted;
+    this.dirtyKeys.add(topic.id);
+    this.progressMap[topic.id] = isNowCompleted;
+    this.applyProgressMap();
+    this.saveLocalProgress();
+
+    const saved = await this.supabaseService.saveUserTopicProgress(
+      this.editalId,
+      topic.id,
+      isNowCompleted
+    );
+
+    const userId = this.user?.id || this.supabaseService.currentUser?.id;
+    if (!saved && userId) {
+      this.apiService.toggleTopic(this.editalId, topic.id, userId, isNowCompleted).subscribe({
+        next: (res) => {
+          if (res?.data?.user_progress) {
+            this.progressMap = { ...this.progressMap, ...res.data.user_progress };
+            this.applyProgressMap();
+            this.saveLocalProgress();
+          }
+        },
+        error: (err) => console.error('Erro ao salvar tópico no backend:', err)
+      });
+    }
   }
 
   goBack() {

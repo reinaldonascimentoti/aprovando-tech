@@ -13,8 +13,11 @@ export class EditaisController {
   }
 
   @Get(':id')
-  async getEditalDetails(@Param('id') id: string) {
-    const edital = await this.editaisService.getEditalPareto(id);
+  async getEditalDetails(
+    @Param('id') id: string,
+    @Query('userId') userId?: string,
+  ) {
+    const edital = await this.editaisService.getEditalPareto(id, userId);
     return { message: 'Edital encontrado', data: edital };
   }
 
@@ -156,12 +159,15 @@ export class EditaisController {
     @Param('id') editalId: string,
     @Body('topicId') topicId: string,
     @Body('userId') userId: string,
+    @Body('completed') completed?: boolean,
   ) {
     if (!topicId) {
       throw new BadRequestException('ID do tópico é obrigatório.');
     }
-    const uId = userId || 'usr-2';
-    const updated = await this.editaisService.toggleTopicStatus(editalId, topicId, uId);
+    if (!userId) {
+      throw new BadRequestException('ID do usuário é obrigatório.');
+    }
+    const updated = await this.editaisService.toggleTopicStatus(editalId, topicId, userId, completed);
     return {
       message: 'Status do tópico atualizado!',
       data: updated,

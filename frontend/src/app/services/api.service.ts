@@ -134,8 +134,9 @@ export class ApiService {
     }).pipe(catchError(() => of([])));
   }
 
-  getEditalDetails(id: string): Observable<any> {
-    return this.http.get<any>(`${this.baseUrl}/editais/${id}`, {
+  getEditalDetails(id: string, userId?: string): Observable<any> {
+    const params = userId ? `?userId=${encodeURIComponent(userId)}` : '';
+    return this.http.get<any>(`${this.baseUrl}/editais/${id}${params}`, {
       headers: this.getHeaders()
     });
   }
@@ -146,10 +147,14 @@ export class ApiService {
     });
   }
 
-  toggleTopic(editalId: string, topicId: string, userId: string): Observable<any> {
+  toggleTopic(editalId: string, topicId: string, userId: string, completed?: boolean): Observable<any> {
+    const body: any = { topicId, userId };
+    if (typeof completed === 'boolean') {
+      body.completed = completed;
+    }
     return this.http.post(
       `${this.baseUrl}/editais/${editalId}/toggle-topic`,
-      { topicId, userId },
+      body,
       { headers: this.getHeaders() }
     );
   }

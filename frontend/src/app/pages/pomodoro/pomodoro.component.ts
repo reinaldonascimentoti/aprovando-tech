@@ -6,7 +6,7 @@ import { ThemeService } from '../../services/theme.service';
 import { SupabaseService } from '../../services/supabase.service';
 import { ApiService } from '../../services/api.service';
 import { PomodoroStateService, TimerMode, PomodoroSettings, DEFAULT_SETTINGS } from '../../services/pomodoro-state.service';
-import { Subscription } from 'rxjs';
+import { Subscription, combineLatest } from 'rxjs';
 
 @Component({
   selector: 'app-pomodoro',
@@ -140,18 +140,48 @@ import { Subscription } from 'rxjs';
             </div>
 
             <!-- Session selectors -->
-            <div class="w-full grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-[var(--outline-variant)]/40">
-              <div>
-                <label class="text-[10px] font-bold text-[var(--on-surface-variant)] uppercase tracking-wider block mb-1.5">Edital</label>
-                <select [(ngModel)]="selectedEditalId" class="neo-input w-full rounded-xl px-3 py-2 text-xs font-semibold focus:outline-none">
-                  <option value="">Sem vínculo</option>
-                  <option *ngFor="let e of editais" [value]="e.id">{{ e.title | slice:0:40 }}{{ e.title?.length > 40 ? '…' : '' }}</option>
-                </select>
+            <div class="w-full space-y-3 pt-2 border-t border-[var(--outline-variant)]/40">
+              <div *ngIf="selectedEditalId || selectedDisciplina || selectedTopico"
+                class="neo-pressed rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
+                <div class="flex items-center gap-2 min-w-0">
+                  <span class="material-symbols-outlined !text-[16px] text-[var(--primary)] shrink-0">target</span>
+                  <div class="min-w-0 truncate">
+                    <span class="font-extrabold text-[var(--on-surface)]">{{ selectedTopico || selectedDisciplina || getEditalTitle(selectedEditalId) }}</span>
+                    <span *ngIf="selectedTopico && selectedDisciplina" class="text-[11px] text-[var(--on-surface-variant)]"> · {{ selectedDisciplina }}</span>
+                    <span *ngIf="selectedEditalId && (selectedTopico || selectedDisciplina)" class="text-[11px] text-[var(--on-surface-variant)]"> · {{ getEditalTitle(selectedEditalId) | slice:0:30 }}{{ getEditalTitle(selectedEditalId).length > 30 ? '…' : '' }}</span>
+                  </div>
+                </div>
+                <button (click)="clearSessionContext()" type="button"
+                  class="text-[10px] font-bold text-[var(--on-surface-variant)] hover:text-[var(--error)] shrink-0 cursor-pointer"
+                  title="Limpar vínculo da sessão">
+                  Limpar
+                </button>
               </div>
-              <div>
-                <label class="text-[10px] font-bold text-[var(--on-surface-variant)] uppercase tracking-wider block mb-1.5">Disciplina</label>
-                <input [(ngModel)]="selectedDisciplina" type="text" placeholder="Ex: Direito Constitucional"
-                  class="neo-input w-full rounded-xl px-3 py-2 text-xs font-semibold focus:outline-none" />
+
+              <div class="w-full grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label class="text-[10px] font-bold text-[var(--on-surface-variant)] uppercase tracking-wider block mb-1.5">Edital</label>
+                  <select [(ngModel)]="selectedEditalId" class="neo-input w-full rounded-xl px-3 py-2 text-xs font-semibold focus:outline-none">
+                    <option value="">Sem vínculo</option>
+                    <option *ngFor="let e of editais" [value]="e.id">{{ e.title | slice:0:45 }}{{ e.title?.length > 45 ? '…' : '' }}</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="text-[10px] font-bold text-[var(--on-surface-variant)] uppercase tracking-wider block mb-1.5">Disciplina</label>
+                  <input [(ngModel)]="selectedDisciplina" type="text" list="pomodoro-disciplinas-list" placeholder="Ex: Direito Constitucional"
+                    class="neo-input w-full rounded-xl px-3 py-2 text-xs font-semibold focus:outline-none" />
+                  <datalist id="pomodoro-disciplinas-list">
+                    <option *ngFor="let d of availableDisciplinasForSelectedEdital" [value]="d"></option>
+                  </datalist>
+                </div>
+                <div class="sm:col-span-2">
+                  <label class="text-[10px] font-bold text-[var(--on-surface-variant)] uppercase tracking-wider block mb-1.5">Tópico / Assunto</label>
+                  <input [(ngModel)]="selectedTopico" type="text" list="pomodoro-topicos-list" placeholder="Ex: Direitos e Garantias Fundamentais (ou selecione pelo cronograma)"
+                    class="neo-input w-full rounded-xl px-3 py-2 text-xs font-semibold focus:outline-none" />
+                  <datalist id="pomodoro-topicos-list">
+                    <option *ngFor="let t of availableTopicosForSelectedEdital" [value]="t"></option>
+                  </datalist>
+                </div>
               </div>
             </div>
 
@@ -462,6 +492,12 @@ import { Subscription } from 'rxjs';
           </div>
 
           <div>
+            <label class="text-[10px] font-bold text-[var(--on-surface-variant)] uppercase tracking-wider block mb-1.5">Tópico / Assunto (opcional)</label>
+            <input type="text" [(ngModel)]="manualTopico" placeholder="Ex: Controle de Constitucionalidade"
+              class="neo-input w-full rounded-xl px-3 py-2.5 text-xs font-semibold focus:outline-none"/>
+          </div>
+
+          <div>
             <label class="text-[10px] font-bold text-[var(--on-surface-variant)] uppercase tracking-wider block mb-1.5">Notas (opcional)</label>
             <textarea [(ngModel)]="manualNotas" rows="2" placeholder="Ex: Leitura do livro X"
               class="neo-input w-full rounded-xl px-3 py-2.5 text-xs font-semibold focus:outline-none resize-none"></textarea>
@@ -487,6 +523,7 @@ export class PomodoroComponent implements OnInit, OnDestroy {
   private router = inject(Router);
   private route = inject(ActivatedRoute);
   private sessionSub: Subscription | null = null;
+  private routeSub: Subscription | null = null;
 
   // ── Delegated Timer State ──
   get activeMode(): TimerMode { return this.pomodoroService.activeMode(); }
@@ -502,6 +539,9 @@ export class PomodoroComponent implements OnInit, OnDestroy {
 
   get selectedDisciplina(): string { return this.pomodoroService.selectedDisciplina(); }
   set selectedDisciplina(val: string) { this.pomodoroService.setSelectedDisciplina(val); }
+
+  get selectedTopico(): string { return this.pomodoroService.selectedTopico(); }
+  set selectedTopico(val: string) { this.pomodoroService.setSelectedTopico(val); }
 
   editais: any[] = [];
 
@@ -526,6 +566,7 @@ export class PomodoroComponent implements OnInit, OnDestroy {
   manualData = '';
   manualEditalId = '';
   manualDisciplina = '';
+  manualTopico = '';
   manualNotas = '';
 
   readonly modes = [
@@ -563,15 +604,28 @@ export class PomodoroComponent implements OnInit, OnDestroy {
   }
 
   async ngOnInit() {
-    await this.loadEditais();
-    await this.refreshStats();
     this.manualData = new Date().toISOString().slice(0, 10);
 
-    // pre-select edital from route param if passed
-    const editalParam = this.route.snapshot.paramMap.get('editalId');
-    if (editalParam && !this.selectedEditalId) {
-      this.selectedEditalId = editalParam;
-    }
+    // Pre-select edital, disciplina and topico automatically when coming from Cronograma (or URL)
+    this.routeSub = combineLatest([this.route.paramMap, this.route.queryParamMap]).subscribe(([params, query]) => {
+      const editalParam = params.get('editalId') || query.get('editalId');
+      const disciplinaParam = query.get('disciplina');
+      const topicoParam = query.get('topico');
+
+      if (editalParam) {
+        this.selectedEditalId = editalParam;
+        this.ensureEditalInList(editalParam);
+      }
+      if (disciplinaParam !== null) {
+        this.selectedDisciplina = disciplinaParam;
+      }
+      if (topicoParam !== null) {
+        this.selectedTopico = topicoParam;
+      }
+    });
+
+    await this.loadEditais();
+    await this.refreshStats();
 
     // Request notification permission
     if ('Notification' in window && Notification.permission === 'default') {
@@ -589,6 +643,86 @@ export class PomodoroComponent implements OnInit, OnDestroy {
       this.sessionSub.unsubscribe();
       this.sessionSub = null;
     }
+    if (this.routeSub) {
+      this.routeSub.unsubscribe();
+      this.routeSub = null;
+    }
+  }
+
+  clearSessionContext() {
+    this.selectedEditalId = '';
+    this.selectedDisciplina = '';
+    this.selectedTopico = '';
+  }
+
+  private ensureEditalInList(editalId: string) {
+    if (!editalId || this.editais.some(e => e.id === editalId)) return;
+    this.apiService.getEditalDetails(editalId).subscribe({
+      next: (res: any) => {
+        const ed = res?.data || res;
+        if (ed?.id && !this.editais.some(e => e.id === ed.id)) {
+          this.editais = [ed, ...this.editais];
+        }
+      },
+      error: () => {}
+    });
+  }
+
+  private getSelectedEditalPareto(): any {
+    if (!this.selectedEditalId) return null;
+    const ed = this.editais.find(e => e.id === this.selectedEditalId);
+    if (!ed) return null;
+    let pd = ed.pareto_data || ed;
+    if (typeof pd === 'string') {
+      try { pd = JSON.parse(pd); } catch { return null; }
+    }
+    return pd;
+  }
+
+  get availableDisciplinasForSelectedEdital(): string[] {
+    const pd = this.getSelectedEditalPareto();
+    if (!pd) return [];
+    const set = new Set<string>();
+    for (const s of pd?.cronograma_estudos?.semanas || []) {
+      for (const b of s?.blocos || []) {
+        if (b?.disciplina) set.add(String(b.disciplina).trim());
+      }
+    }
+    for (const sp of pd?.sprints || []) {
+      for (const t of sp?.topics || []) {
+        if (t?.subject) set.add(String(t.subject).trim());
+      }
+    }
+    const mg = pd?.mapa_geral || pd?.mapa_geral_extraido || pd?.mapa_completo;
+    for (const d of [...(mg?.disciplinas_basicas || []), ...(mg?.disciplinas_especificas || []), ...(mg?.disciplinas || [])]) {
+      const nome = d?.nome || d?.disciplina;
+      if (nome) set.add(String(nome).trim());
+    }
+    return Array.from(set);
+  }
+
+  get availableTopicosForSelectedEdital(): string[] {
+    const pd = this.getSelectedEditalPareto();
+    if (!pd) return [];
+    const discFilter = (this.selectedDisciplina || '').trim().toLowerCase();
+    const set = new Set<string>();
+    for (const s of pd?.cronograma_estudos?.semanas || []) {
+      for (const b of s?.blocos || []) {
+        if (!b?.subtopico) continue;
+        if (!discFilter || String(b.disciplina || '').trim().toLowerCase() === discFilter) {
+          set.add(String(b.subtopico).trim());
+        }
+      }
+    }
+    for (const sp of pd?.sprints || []) {
+      for (const t of sp?.topics || []) {
+        if (!t?.name) continue;
+        if (!discFilter || String(t.subject || '').trim().toLowerCase() === discFilter) {
+          set.add(String(t.name).trim());
+        }
+      }
+    }
+    return Array.from(set);
   }
 
   // ── Timer Controls (delegated to PomodoroStateService) ──
@@ -652,6 +786,9 @@ export class PomodoroComponent implements OnInit, OnDestroy {
     try {
       this.apiService.getEditais().subscribe((res: any) => {
         this.editais = Array.isArray(res) ? res : (res?.data || res || []);
+        if (this.selectedEditalId) {
+          this.ensureEditalInList(this.selectedEditalId);
+        }
       });
     } catch (e) { console.error('Erro ao carregar editais:', e); }
   }
@@ -728,6 +865,7 @@ export class PomodoroComponent implements OnInit, OnDestroy {
     this.manualData = new Date().toISOString().slice(0, 10);
     this.manualEditalId = this.selectedEditalId;
     this.manualDisciplina = this.selectedDisciplina;
+    this.manualTopico = this.selectedTopico;
     this.manualNotas = '';
     this.manualAddOpen = true;
   }
@@ -736,12 +874,17 @@ export class PomodoroComponent implements OnInit, OnDestroy {
     const totalMin = (this.manualHoras * 60) + this.manualMinutos;
     if (totalMin <= 0) return;
     const startedAt = new Date(this.manualData + 'T12:00:00').toISOString();
+    const topicoTrim = this.manualTopico.trim();
+    const notasTrim = this.manualNotas.trim();
+    const combinedNotas = topicoTrim && notasTrim
+      ? `${topicoTrim} — ${notasTrim}`
+      : (topicoTrim || notasTrim || null);
     await this.supabase.saveStudySession({
       editalId: this.manualEditalId || null,
-      disciplina: this.manualDisciplina || null,
+      disciplina: this.manualDisciplina?.trim() || null,
       duracaoMin: totalMin,
       tipo: 'manual',
-      notas: this.manualNotas || null,
+      notas: combinedNotas,
       startedAt,
     });
     this.manualAddOpen = false;

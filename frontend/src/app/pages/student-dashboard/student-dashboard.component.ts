@@ -980,6 +980,11 @@ export interface AnalysisLogStep {
                     <span class="material-symbols-outlined !text-[13px]">check_circle</span>
                     Edital Selecionado
                   </span>
+                  <span class="bg-sky-100 dark:bg-sky-950/70 text-sky-800 dark:text-sky-300 text-[11px] font-extrabold px-3 py-1 rounded-full flex items-center gap-1 border border-sky-200 dark:border-sky-800/50"
+                        title="Total de horas estudadas registradas para este edital">
+                    <span class="material-symbols-outlined !text-[13px]">schedule</span>
+                    {{ formatHorasMin(getEditalStudiedMinutes(selectedMapaEdital.id)) }} estudadas
+                  </span>
                 </div>
                 <h2 class="text-xl md:text-2xl font-black text-[var(--on-surface)]">{{ selectedMapaEdital.title }}</h2>
                 <p class="text-xs text-[var(--on-surface-variant)] mt-1">Status: {{ selectedMapaEdital.pareto_analisado ? 'Análise Pareto Realizada' : 'Cadastrado / Aguardando Pareto' }}</p>
@@ -2632,6 +2637,21 @@ export class StudentDashboardComponent implements OnInit, OnDestroy {
     } catch (e) {
       console.warn('Erro ao carregar sessões de estudo Pomodoro:', e);
     }
+  }
+
+  getEditalStudiedMinutes(editalId: string | null | undefined): number {
+    if (!editalId || !this.studySessions?.length) return 0;
+    return this.studySessions
+      .filter(s => s.edital_id === editalId)
+      .reduce((sum, s) => sum + (Number(s.duracao_min) || 0), 0);
+  }
+
+  formatHorasMin(totalMin: number): string {
+    const h = Math.floor(totalMin / 60);
+    const m = totalMin % 60;
+    if (h === 0) return `${m}min`;
+    if (m === 0) return `${h}h`;
+    return `${h}h${String(m).padStart(2, '0')}min`;
   }
 
   async resendVerificationEmail() {

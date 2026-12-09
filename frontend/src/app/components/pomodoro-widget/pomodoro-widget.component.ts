@@ -61,6 +61,11 @@ import { PomodoroStateService } from '../../services/pomodoro-state.service';
                 [style.color]="pomodoroService.modeColor()">
             {{ pomodoroService.displayTime() }}
           </span>
+          <span *ngIf="pomodoroService.selectedTopico() || pomodoroService.selectedDisciplina()"
+                class="text-[9px] font-semibold text-[var(--on-surface-variant)] truncate max-w-[130px] mt-0.5"
+                [title]="pomodoroService.selectedTopico() || pomodoroService.selectedDisciplina()">
+            {{ pomodoroService.selectedTopico() || pomodoroService.selectedDisciplina() }}
+          </span>
         </div>
 
         <!-- Right: Action buttons -->

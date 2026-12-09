@@ -43,6 +43,7 @@ export class PomodoroStateService {
   // ── Study session context ──
   readonly selectedEditalId = signal<string>('');
   readonly selectedDisciplina = signal<string>('');
+  readonly selectedTopico = signal<string>('');
 
   // ── Session completion event (for PomodoroComponent to reload stats) ──
   readonly sessionCompleted$ = new Subject<void>();
@@ -246,9 +247,10 @@ export class PomodoroStateService {
       try {
         await this.supabase.saveStudySession({
           editalId: this.selectedEditalId() || null,
-          disciplina: this.selectedDisciplina() || null,
+          disciplina: this.selectedDisciplina()?.trim() || null,
           duracaoMin,
           tipo: 'pomodoro',
+          notas: this.selectedTopico()?.trim() || null,
           startedAt: this.sessionStartTime?.toISOString(),
         });
       } catch (err) {
@@ -284,6 +286,16 @@ export class PomodoroStateService {
 
   setSelectedDisciplina(disciplina: string): void {
     this.selectedDisciplina.set(disciplina);
+  }
+
+  setSelectedTopico(topico: string): void {
+    this.selectedTopico.set(topico);
+  }
+
+  setSessionContext(ctx: { editalId?: string; disciplina?: string; topico?: string }): void {
+    if (ctx.editalId !== undefined) this.selectedEditalId.set(ctx.editalId);
+    if (ctx.disciplina !== undefined) this.selectedDisciplina.set(ctx.disciplina);
+    if (ctx.topico !== undefined) this.selectedTopico.set(ctx.topico);
   }
 
   // ── Audio Alarm ──

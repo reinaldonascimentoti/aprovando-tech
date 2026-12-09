@@ -1,11 +1,13 @@
-import { Component, OnInit, inject } from '@angular/core';
+import { Component, OnInit, OnDestroy, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterModule, ActivatedRoute, Router } from '@angular/router';
+import { Subscription } from 'rxjs';
 import { ApiService } from '../../services/api.service';
 import { AuthService } from '../../services/auth.service';
 import { SupabaseService } from '../../services/supabase.service';
 import { ThemeService } from '../../services/theme.service';
+import { PomodoroStateService } from '../../services/pomodoro-state.service';
 import { getBancaInfo, BancaInfo } from '../../utils/banca.utils';
 import { ParetoAnalysisModalComponent } from '../../components/pareto-analysis-modal/pareto-analysis-modal.component';
 import { DisciplinesPdfModalComponent } from '../../components/disciplines-pdf-modal/disciplines-pdf-modal.component';
@@ -147,7 +149,7 @@ export interface CheckedItemState {
         </div>
 
         <!-- Stat Badges Row -->
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3 border-t border-[var(--outline-variant)]/40">
+        <div class="grid grid-cols-2 sm:grid-cols-5 gap-3 pt-3 border-t border-[var(--outline-variant)]/40">
           <div class="neo-pressed rounded-xl p-3 text-center">
             <span class="text-[10px] font-extrabold text-[var(--on-surface-variant)] block">Disciplinas Totais</span>
             <span class="text-lg font-black text-[var(--on-surface)]">{{ allDisciplines.length }}</span>
@@ -164,6 +166,54 @@ export interface CheckedItemState {
             <span class="text-[10px] font-extrabold text-[var(--on-surface-variant)] block">Tópicos Quentes 🔥</span>
             <span class="text-lg font-black text-[var(--error)]">{{ paretoData?.total_hot_topics || 0 }}</span>
           </div>
+          <div class="neo-pressed rounded-xl p-3 text-center col-span-2 sm:col-span-1">
+            <span class="text-[10px] font-extrabold text-[var(--on-surface-variant)] block">Horas Estudadas ⏱️</span>
+            <span class="text-lg font-black text-[var(--primary)]">{{ formatHorasMin(studyMinTotal) }}</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Banco de Horas de Estudo do Edital -->
+      <div class="neo-raised rounded-3xl p-5 md:p-6 mb-8">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+          <h2 class="text-sm font-extrabold text-[var(--on-surface)] flex items-center gap-2">
+            <span class="material-symbols-outlined !text-[18px] text-[var(--primary)]">schedule</span>
+            Horas Estudadas — {{ concursoName | slice:0:35 }}{{ concursoName.length > 35 ? '…' : '' }}
+          </h2>
+          <button (click)="openPomodoro()" class="btn-mesh px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 shrink-0 cursor-pointer">
+            <span class="text-base">🍅</span>
+            Iniciar Pomodoro
+          </button>
+        </div>
+
+        <div class="grid grid-cols-3 gap-3 mb-4">
+          <div class="neo-pressed rounded-2xl p-3 text-center">
+            <div class="text-xl font-black text-[var(--primary)]">{{ formatHorasMin(studyMinTotal) }}</div>
+            <div class="text-[10px] font-bold text-[var(--on-surface-variant)] mt-0.5">Total Estudado</div>
+          </div>
+          <div class="neo-pressed rounded-2xl p-3 text-center">
+            <div class="text-xl font-black text-[var(--tertiary-container)]">{{ formatHorasMin(studyMinWeek) }}</div>
+            <div class="text-[10px] font-bold text-[var(--on-surface-variant)] mt-0.5">Últimos 7 Dias</div>
+          </div>
+          <div class="neo-pressed rounded-2xl p-3 text-center">
+            <div class="text-xl font-black text-[var(--secondary)]">{{ studySessionsCount }}</div>
+            <div class="text-[10px] font-bold text-[var(--on-surface-variant)] mt-0.5">Sessões</div>
+          </div>
+        </div>
+
+        <div *ngIf="studyMinTotal > 0" class="flex items-end gap-1 h-10 mb-1">
+          <div *ngFor="let day of studyWeeklyChart" class="flex-1 flex flex-col items-center gap-0.5">
+            <div class="w-full rounded-t transition-all duration-500"
+              [style.height.%]="day.heightPct"
+              [style.min-height.px]="day.total > 0 ? 3 : 1"
+              [style.background]="day.isToday ? '#3b82f6' : 'var(--surface-container-highest)'"
+              [title]="day.label + ': ' + formatHorasMin(day.total)">
+            </div>
+            <span class="text-[8px] font-bold text-[var(--on-surface-variant)]" [class.text-[var(--primary)]]="day.isToday">{{ day.short }}</span>
+          </div>
+        </div>
+        <div *ngIf="studyMinTotal === 0" class="text-center py-2">
+          <p class="text-xs text-[var(--on-surface-variant)]">Nenhuma hora registrada para este edital ainda. Use o Pomodoro! 🍅</p>
         </div>
       </div>
 
@@ -301,7 +351,13 @@ export interface CheckedItemState {
                         </span>
                         <span class="text-base font-black text-[var(--on-surface)]">{{ disc.nome }}</span>
                       </div>
-                      <div class="flex items-center gap-4 text-xs">
+                      <div class="flex items-center gap-3 sm:gap-4 text-xs flex-wrap">
+                        <span *ngIf="getDisciplineStudiedMin(disc.nome) > 0"
+                              class="inline-flex items-center gap-1 text-[11px] font-extrabold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 px-2.5 py-1 rounded-xl"
+                              title="Horas estudadas nesta disciplina neste edital">
+                          <span class="material-symbols-outlined !text-[14px]">schedule</span>
+                          {{ formatHorasMin(getDisciplineStudiedMin(disc.nome)) }}
+                        </span>
                         <span *ngIf="disc.percentual_questoes" class="text-[var(--on-surface-variant)] font-semibold">~{{ disc.percentual_questoes }}% questões</span>
                         <span *ngIf="disc.percentual_tempo" class="text-[var(--secondary)] font-bold">⏳ {{ disc.percentual_tempo }}% tempo</span>
                         <span class="text-[var(--primary)] font-extrabold bg-[var(--card-bg)] px-3 py-1 rounded-xl border border-[var(--outline-variant)]/60 shadow-sm">
@@ -483,6 +539,12 @@ export interface CheckedItemState {
                   </span>
                   <span *ngIf="disc.percentual_tempo" class="text-[10px] font-bold text-[var(--secondary)] bg-[var(--secondary)]/10 px-2 py-0.5 rounded-md">
                     ⏳ {{ disc.percentual_tempo }}% do tempo
+                  </span>
+                  <span *ngIf="getDisciplineStudiedMin(disc.nome) > 0"
+                        class="inline-flex items-center gap-1 text-[10px] font-extrabold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 px-2 py-0.5 rounded-md"
+                        title="Horas estudadas nesta disciplina neste edital">
+                    <span class="material-symbols-outlined !text-[12px]">schedule</span>
+                    {{ formatHorasMin(getDisciplineStudiedMin(disc.nome)) }}
                   </span>
                 </div>
                 <h2 class="text-base md:text-lg font-black text-[var(--on-surface)]">{{ disc.nome }}</h2>
@@ -903,13 +965,22 @@ export interface CheckedItemState {
     </div>
   `
 })
-export class DisciplinesSheetComponent implements OnInit {
+export class DisciplinesSheetComponent implements OnInit, OnDestroy {
   public themeService = inject(ThemeService);
+  private pomodoroService = inject(PomodoroStateService);
+  private subs: Subscription[] = [];
   editalId: string | null = null;
   edital: any = null;
   paretoData: any = null;
   hasSchedule: boolean = false;
   currentUser: any = null;
+
+  // Study hours for this edital
+  studyMinTotal = 0;
+  studyMinWeek = 0;
+  studySessionsCount = 0;
+  studyWeeklyChart: { label: string; short: string; total: number; heightPct: number; isToday: boolean }[] = [];
+  private studyMinByDisciplina = new Map<string, number>();
 
   showParetoModal: boolean = false;
   showPdfModal: boolean = false;
@@ -958,6 +1029,105 @@ export class DisciplinesSheetComponent implements OnInit {
       this.loadEditalDetails(this.editalId);
       this.loadCheckedState();
       this.checkUserSchedule(this.editalId);
+      this.loadStudyHours(this.editalId);
+
+      this.subs.push(
+        this.pomodoroService.sessionCompleted$.subscribe(() => {
+          if (this.editalId) {
+            this.loadStudyHours(this.editalId);
+          }
+        })
+      );
+    }
+  }
+
+  ngOnDestroy(): void {
+    this.subs.forEach(s => s.unsubscribe());
+    this.subs = [];
+  }
+
+  private normalizeDiscKey(name: string): string {
+    return (name || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .trim();
+  }
+
+  async loadStudyHours(editalId: string): Promise<void> {
+    try {
+      const sessions = await this.supabaseService.getStudySessions({ editalId });
+      this.studySessionsCount = sessions.length;
+      this.studyMinTotal = sessions.reduce((sum, s) => sum + (Number(s.duracao_min) || 0), 0);
+
+      const weekStart = new Date();
+      weekStart.setDate(weekStart.getDate() - 6);
+      weekStart.setHours(0, 0, 0, 0);
+
+      this.studyMinWeek = sessions
+        .filter(s => new Date(s.started_at) >= weekStart)
+        .reduce((sum, s) => sum + (Number(s.duracao_min) || 0), 0);
+
+      // Agrupa minutos por disciplina para exibir nos cabeçalhos das disciplinas
+      const discMap = new Map<string, number>();
+      for (const s of sessions) {
+        if (!s.disciplina) continue;
+        const key = this.normalizeDiscKey(s.disciplina);
+        if (!key) continue;
+        discMap.set(key, (discMap.get(key) || 0) + (Number(s.duracao_min) || 0));
+      }
+      this.studyMinByDisciplina = discMap;
+
+      // Gráfico dos últimos 7 dias específico deste edital
+      const byDay = new Map<string, number>();
+      for (const s of sessions) {
+        const d = new Date(s.started_at);
+        const dateKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        byDay.set(dateKey, (byDay.get(dateKey) || 0) + (Number(s.duracao_min) || 0));
+      }
+
+      const now = new Date();
+      const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      const dayNames = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+      const chart = [];
+      for (let i = 6; i >= 0; i--) {
+        const d = new Date();
+        d.setDate(d.getDate() - i);
+        const dateKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        chart.push({
+          label: d.toLocaleDateString('pt-BR', { weekday: 'short', day: 'numeric' }),
+          short: dayNames[d.getDay()],
+          total: byDay.get(dateKey) || 0,
+          heightPct: 0,
+          isToday: dateKey === todayStr,
+        });
+      }
+      const maxMin = Math.max(...chart.map(d => d.total), 1);
+      chart.forEach(d => d.heightPct = Math.round((d.total / maxMin) * 100));
+      this.studyWeeklyChart = chart;
+    } catch (e) {
+      console.error('Erro ao carregar horas estudadas do edital:', e);
+    }
+  }
+
+  getDisciplineStudiedMin(discName: string): number {
+    return this.studyMinByDisciplina.get(this.normalizeDiscKey(discName)) || 0;
+  }
+
+  formatHorasMin(totalMin: number): string {
+    const h = Math.floor(totalMin / 60);
+    const m = totalMin % 60;
+    if (h === 0) return `${m}min`;
+    if (m === 0) return `${h}h`;
+    return `${h}h${String(m).padStart(2, '0')}min`;
+  }
+
+  openPomodoro(): void {
+    if (this.editalId) {
+      this.pomodoroService.setSelectedEditalId(this.editalId);
+      this.router.navigate(['/pomodoro', this.editalId]);
+    } else {
+      this.router.navigate(['/pomodoro']);
     }
   }
 

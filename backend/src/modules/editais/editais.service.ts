@@ -154,16 +154,18 @@ export class EditaisService {
     return this.supabaseService.getRecentCompletedEditais(limit, userId);
   }
 
-  async getEditalPareto(id: string) {
-    const edital = await this.supabaseService.getEditalById(id);
+  async getEditalPareto(id: string, userId?: string) {
+    const edital = userId
+      ? await this.supabaseService.getEditalWithProgress(id, userId)
+      : await this.supabaseService.getEditalById(id);
     if (!edital) {
       throw new NotFoundException(`Edital com ID ${id} não foi encontrado.`);
     }
     return edital;
   }
 
-  async toggleTopicStatus(editalId: string, topicId: string, userId: string) {
-    const updatedEdital = await this.supabaseService.toggleTopicCompletion(editalId, topicId, userId);
+  async toggleTopicStatus(editalId: string, topicId: string, userId: string, completed?: boolean) {
+    const updatedEdital = await this.supabaseService.toggleTopicCompletion(editalId, topicId, userId, completed);
     if (!updatedEdital) {
       throw new NotFoundException(`Tópico ou Edital não encontrado.`);
     }
